@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // vaultnotes gate — post-build encryption for a public GitHub Pages notes site.
 //
-//   node gate/gate.mjs seal [--new-salt]   encrypt notes/ → vault/notes.enc, public/* → public/*.enc,
+//   node gate/gate.mjs seal [--new-salt] [--with-index]   encrypt notes/ → vault/notes.enc (+ public/* → public/*.enc with --with-index),
 //                                         patch notes.html + chat/index.html + workflow + .gitignore,
 //                                         then verify nothing plaintext would be committed
 //   node gate/gate.mjs seal-index          encrypt public/{search-index.json,chunks.json,embeddings.bin}
@@ -143,10 +143,22 @@ function patchChat() {
   const f = P('chat', 'index.html');
   if (!fs.existsSync(f)) return;
   let html = fs.readFileSync(f, 'utf8');
-  if (html.includes('chat-gate.js')) return;
+  if (html.includes('chat-render.js')) return;
+  // Drop an older gate block (decrypt only) before inserting the current one.
+  html = html.replace(/[ \t]*<script src="\/gate\/gate-client\.js"><\/script>\n[ \t]*<script src="\/gate\/chat-gate\.js"><\/script>\n/, '');
   const tag = '<script type="module" src="chat.js"></script>';
-  if (!html.includes(tag)) die('could not patch chat/index.html');
-  html = html.replace(tag, `<script src="/gate/gate-client.js"></script>\n  <script src="/gate/chat-gate.js"></script>\n  ${tag}`);
+  if (!html.includes(tag) || !html.includes('</head>')) die('could not patch chat/index.html');
+  const head = `  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <link rel="stylesheet" href="/gate/chat-render.css">
+</head>`;
+  const scripts = `<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
+  <script src="/gate/gate-client.js"></script>
+  <script src="/gate/chat-gate.js"></script>
+  <script src="/gate/chat-render.js"></script>
+  ${tag}`;
+  html = html.replace('</head>', head).replace(tag, scripts);
   fs.writeFileSync(f, html);
   console.log('gate: patched chat/index.html');
 }
@@ -190,7 +202,9 @@ if (cmd === 'seal') {
   if (!count) die('no notes found under notes/ — run the vaultnotes sync step first');
   fs.writeFileSync(P('vault', 'notes.enc'), JSON.stringify(await encrypt(key, new TextEncoder().encode(JSON.stringify(bundle)))));
   console.log(`gate: sealed ${count} notes across ${Object.keys(bundle).length} projects → vault/notes.enc`);
-  await sealIndex(key);
+  // The RAG index is built + encrypted by the GitHub Action; local plaintext public/* is usually stale.
+  if (flags.includes("--with-index")) await sealIndex(key);
+  else console.log("gate: index left as-is (built by the GitHub Action; pass --with-index to re-seal local public/*)");
   patchNotesHtml();
   patchChat();
   patchRepoFiles();
