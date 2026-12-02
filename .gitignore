@@ -1,0 +1,8 @@
+node_modules/
+worker/.dev.vars
+worker/.wrangler/
+worker/node_modules/
+/notes/
+/public/search-index.json
+/public/chunks.json
+/public/embeddings.bin

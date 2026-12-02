@@ -1,0 +1,66 @@
+name: Build RAG index (gated)
+
+# Notes are committed only as vault/notes.enc. This job decrypts them in the runner,
+# builds the RAG index, encrypts it, and commits only the *.enc outputs.
+# Needs repo secrets: GEMINI_API_KEY, VAULTNOTES_GATE_PASSWORD.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'vault/notes.enc'
+      - 'scripts/index-notes.mjs'
+      - 'gate/gate.mjs'
+      - 'rag-config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/build-index.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-index
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install deps
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+
+      - name: Decrypt notes
+        env:
+          VAULTNOTES_GATE_PASSWORD: ${{ secrets.VAULTNOTES_GATE_PASSWORD }}
+        run: node gate/gate.mjs unseal-notes
+
+      - name: Build index
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node scripts/index-notes.mjs
+
+      - name: Encrypt index
+        env:
+          VAULTNOTES_GATE_PASSWORD: ${{ secrets.VAULTNOTES_GATE_PASSWORD }}
+        run: node gate/gate.mjs seal-index
+
+      - name: Commit encrypted index back to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/*.enc
+          if git diff --staged --quiet; then
+            echo "No index changes."
+          else
+            git commit -m "chore: rebuild encrypted RAG index"
+            git push
+          fi
